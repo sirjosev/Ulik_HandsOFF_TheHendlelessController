@@ -16,9 +16,7 @@ services:
       - YOLO_MODEL=${YOLO_MODEL:-yolo11n-pose.pt}
     volumes:
       - ./models:/app/models # Persist downloaded models
-      - /tmp/.X11-unix:/tmp/.X11-unix # X11 forwarding (Linux)
-    devices:
-      - /dev/video0:/dev/video0 # Webcam passthrough (Linux)
+    # Webcam accessed via browser (WebRTC), no container device needed
     extra_hosts:
       - "host.docker.internal:host-gateway"
     deploy:
