@@ -1,5 +1,5 @@
 """
-MediaPipe hand landmark extractor.
+MediaPipe hand landmark extractor — using the new Tasks API.
 
 Extracts 21 keypoints per hand with sub-pixel accuracy.
 Keypoint IDs:
@@ -12,6 +12,9 @@ Keypoint IDs:
 """
 
 import logging
+import os
+import urllib.request
+
 import numpy as np
 import cv2
 
@@ -43,24 +46,51 @@ FINGER_TIPS = [THUMB_TIP, INDEX_TIP, MIDDLE_TIP, RING_TIP, PINKY_TIP]
 FINGER_DIPS = [THUMB_IP, INDEX_DIP, MIDDLE_DIP, RING_DIP, PINKY_DIP]
 FINGER_PIPS = [THUMB_MCP, INDEX_PIP, MIDDLE_PIP, RING_PIP, PINKY_PIP]
 
+# Model download URL
+_MODEL_URL = (
+    "https://storage.googleapis.com/mediapipe-models/"
+    "hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task"
+)
+_MODEL_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "models")
+_MODEL_PATH = os.path.join(_MODEL_DIR, "hand_landmarker.task")
+
+
+def _ensure_model():
+    """Download the hand_landmarker.task model if not present."""
+    if os.path.exists(_MODEL_PATH):
+        return _MODEL_PATH
+    os.makedirs(_MODEL_DIR, exist_ok=True)
+    logger.info("Downloading hand_landmarker.task model …")
+    urllib.request.urlretrieve(_MODEL_URL, _MODEL_PATH)
+    logger.info("Model saved: %s", _MODEL_PATH)
+    return _MODEL_PATH
+
 
 class LandmarkExtractor:
-    """Extracts hand landmarks using MediaPipe Hands."""
+    """Extracts hand landmarks using MediaPipe Tasks API (HandLandmarker)."""
 
     def __init__(self, max_hands: int = 2, min_detection_confidence: float = 0.5,
                  min_tracking_confidence: float = 0.5):
         import mediapipe as mp
-        self.mp_hands = mp.solutions.hands
-        self.mp_draw = mp.solutions.drawing_utils
-        self.mp_styles = mp.solutions.drawing_styles
 
-        self.hands = self.mp_hands.Hands(
-            static_image_mode=False,
-            max_num_hands=max_hands,
-            min_detection_confidence=min_detection_confidence,
-            min_tracking_confidence=min_tracking_confidence,
+        model_path = _ensure_model()
+
+        BaseOptions = mp.tasks.BaseOptions
+        HandLandmarker = mp.tasks.vision.HandLandmarker
+        HandLandmarkerOptions = mp.tasks.vision.HandLandmarkerOptions
+        VisionRunningMode = mp.tasks.vision.RunningMode
+
+        options = HandLandmarkerOptions(
+            base_options=BaseOptions(model_asset_path=model_path),
+            running_mode=VisionRunningMode.IMAGE,
+            num_hands=max_hands,
+            min_hand_detection_confidence=min_detection_confidence,
+            min_hand_presence_confidence=min_tracking_confidence,
         )
-        logger.info("MediaPipe Hands initialised (max_hands=%d)", max_hands)
+
+        self._landmarker = HandLandmarker.create_from_options(options)
+        self._mp_image_cls = mp.Image
+        logger.info("MediaPipe HandLandmarker initialised (max_hands=%d)", max_hands)
 
     def extract(self, frame: np.ndarray):
         """
@@ -74,46 +104,67 @@ class LandmarkExtractor:
               - 'handedness': str — 'Left' or 'Right'
               - 'landmarks_px': np.ndarray of shape (21, 2) — pixel coordinates
         """
+        import mediapipe as mp
+
         h, w, _ = frame.shape
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        results = self.hands.process(rgb)
+        mp_image = self._mp_image_cls(
+            image_format=mp.ImageFormat.SRGB, data=rgb
+        )
+
+        results = self._landmarker.detect(mp_image)
 
         hands = []
-        if results.multi_hand_landmarks:
-            for hand_lm, hand_info in zip(
-                results.multi_hand_landmarks,
-                results.multi_handedness,
-            ):
+        if results.hand_landmarks:
+            for idx, hand_lm_list in enumerate(results.hand_landmarks):
                 # Normalised (x, y, z)
                 lm = np.array(
-                    [(p.x, p.y, p.z) for p in hand_lm.landmark],
+                    [(p.x, p.y, p.z) for p in hand_lm_list],
                     dtype=np.float32,
                 )
                 # Pixel coordinates
                 lm_px = np.array(
-                    [(int(p.x * w), int(p.y * h)) for p in hand_lm.landmark],
+                    [(int(p.x * w), int(p.y * h)) for p in hand_lm_list],
                     dtype=np.int32,
                 )
-                handedness = hand_info.classification[0].label  # 'Left'/'Right'
+                # Handedness
+                handedness = "Unknown"
+                if results.handedness and idx < len(results.handedness):
+                    handedness = results.handedness[idx][0].category_name
 
                 hands.append({
                     "landmarks": lm,
                     "landmarks_px": lm_px,
                     "handedness": handedness,
-                    "raw": hand_lm,  # Keep for drawing
                 })
         return hands
 
     def draw(self, frame: np.ndarray, hands: list) -> np.ndarray:
-        """Draw hand landmarks on the frame."""
+        """Draw hand landmarks on the frame using OpenCV (no mp.solutions needed)."""
+        # Define hand connections (same as MediaPipe HAND_CONNECTIONS)
+        connections = [
+            (0, 1), (1, 2), (2, 3), (3, 4),       # Thumb
+            (0, 5), (5, 6), (6, 7), (7, 8),       # Index
+            (0, 9), (9, 10), (10, 11), (11, 12),  # Middle  (was 5,9)
+            (0, 13), (13, 14), (14, 15), (15, 16), # Ring   (was 9,13)
+            (0, 17), (17, 18), (18, 19), (19, 20), # Pinky  (was 13,17)
+            (5, 9), (9, 13), (13, 17),              # Palm
+        ]
+
         for hand in hands:
-            self.mp_draw.draw_landmarks(
-                frame,
-                hand["raw"],
-                self.mp_hands.HAND_CONNECTIONS,
-                self.mp_styles.get_default_hand_landmarks_style(),
-                self.mp_styles.get_default_hand_connections_style(),
-            )
+            lm_px = hand["landmarks_px"]
+
+            # Draw connections
+            for start, end in connections:
+                pt1 = tuple(lm_px[start])
+                pt2 = tuple(lm_px[end])
+                cv2.line(frame, pt1, pt2, (0, 255, 0), 2)
+
+            # Draw landmarks
+            for i, pt in enumerate(lm_px):
+                color = (0, 0, 255) if i in FINGER_TIPS else (0, 255, 0)
+                cv2.circle(frame, tuple(pt), 5, color, -1)
+
         return frame
 
     def get_finger_states(self, landmarks: np.ndarray) -> dict:

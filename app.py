@@ -302,13 +302,6 @@ def build_ui():
 
     with gr.Blocks(
         title="Hendleless Controller — Phase 1",
-        css=CUSTOM_CSS,
-        theme=gr.themes.Base(
-            primary_hue=gr.themes.colors.red,
-            secondary_hue=gr.themes.colors.blue,
-            neutral_hue=gr.themes.colors.slate,
-            font=gr.themes.GoogleFont("Inter"),
-        ),
     ) as app:
 
         # ── Header ────────────────────────────────────────
@@ -403,7 +396,6 @@ def build_ui():
                 chatbot = gr.Chatbot(
                     label="Admin Chat",
                     height=250,
-                    type="messages",
                 )
                 with gr.Row():
                     chat_input = gr.Textbox(
@@ -464,4 +456,11 @@ if __name__ == "__main__":
         server_port=Config.GRADIO_PORT,
         share=False,
         show_error=True,
+        css=CUSTOM_CSS,
+        theme=gr.themes.Base(
+            primary_hue=gr.themes.colors.red,
+            secondary_hue=gr.themes.colors.blue,
+            neutral_hue=gr.themes.colors.slate,
+            font=gr.themes.GoogleFont("Inter"),
+        ),
     )
