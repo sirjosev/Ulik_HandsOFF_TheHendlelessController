@@ -1,0 +1,31 @@
+version: "3.8"
+
+services:
+  # ── Main application ──────────────────────────────────────
+  hendleless:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: hendleless-controller
+    ports:
+      - "7860:7860"
+    environment:
+      - FORCE_CPU=${FORCE_CPU:-0}
+      # Use host Ollama (already running on your machine)
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - YOLO_MODEL=${YOLO_MODEL:-yolo11n-pose.pt}
+    volumes:
+      - ./models:/app/models # Persist downloaded models
+      - /tmp/.X11-unix:/tmp/.X11-unix # X11 forwarding (Linux)
+    devices:
+      - /dev/video0:/dev/video0 # Webcam passthrough (Linux)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [ gpu ]
+    restart: unless-stopped
