@@ -16,6 +16,7 @@ import sys
 import os
 import logging
 import time
+import json
 
 import cv2
 import numpy as np
@@ -95,6 +96,7 @@ def process_frame(frame):
             generate_keyboard_html(""),
             typed_text,
             pen_engine.get_canvas_rgb(),
+            {"x": 0.5, "y": 0.5, "action": "idle"},
         )
 
     # Convert RGB (Gradio) → BGR (OpenCV)
@@ -163,6 +165,16 @@ def process_frame(frame):
         # Confidence (simplified — from sign recognizer or gesture)
         gesture_conf = 0.85 if current_gesture != GestureType.IDLE else 0.0
 
+    # ── Step 6: Build pointer state for virtual cursor ─────
+    ptr_x, ptr_y = pointer_ctrl.get_normalised()
+    if current_gesture == GestureType.PINCH_TAP:
+        ptr_action = "click"
+    elif current_gesture == GestureType.PINCH_HOLD:
+        ptr_action = "drag"
+    else:
+        ptr_action = "idle"
+    pointer_state = {"x": round(ptr_x, 4), "y": round(ptr_y, 4), "action": ptr_action}
+
     # ── Draw status overlay on frame ──────────────────────
     overlay_text = f"Gesture: {current_gesture.name}"
     if gesture_engine.state.pen_active:
@@ -189,6 +201,7 @@ def process_frame(frame):
         generate_keyboard_html(active_key),
         typed_text,
         pen_engine.get_canvas_rgb(),
+        pointer_state,
     )
 
 
@@ -405,6 +418,13 @@ def build_ui():
                     )
                     chat_send = gr.Button("Send", size="sm", scale=1)
 
+        # ── Hidden component for virtual pointer state ─────
+        pointer_json = gr.JSON(
+            value={"x": 0.5, "y": 0.5, "action": "idle"},
+            visible=False,
+            elem_id="pointer-state",
+        )
+
         # ── Wire up events ────────────────────────────────
 
         # Camera streaming
@@ -418,6 +438,7 @@ def build_ui():
                 keyboard_html,
                 text_field,
                 pen_canvas,
+                pointer_json,
             ],
             stream_every=0.05,  # ~20 FPS
         )
@@ -448,6 +469,12 @@ def build_ui():
 #  ENTRY POINT
 # ══════════════════════════════════════════════════════════
 
+# Load virtual pointer JS
+_js_path = os.path.join(os.path.dirname(__file__), "ui", "virtual_pointer.js")
+with open(_js_path, "r", encoding="utf-8") as _f:
+    VIRTUAL_POINTER_JS = _f.read()
+
+
 if __name__ == "__main__":
     log("Launching Gradio UI…")
     app = build_ui()
@@ -457,6 +484,7 @@ if __name__ == "__main__":
         share=False,
         show_error=True,
         css=CUSTOM_CSS,
+        js=VIRTUAL_POINTER_JS,
         theme=gr.themes.Base(
             primary_hue=gr.themes.colors.red,
             secondary_hue=gr.themes.colors.blue,
